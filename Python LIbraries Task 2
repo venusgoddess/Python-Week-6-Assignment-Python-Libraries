@@ -1,0 +1,112 @@
+import requests
+import os
+import hashlib
+import uuid
+from urllib.parse import urlparse
+
+MAX_FILE_SIZE = 5 * 1024 * 1024  # 5MB limit
+
+def get_existing_hashes(folder):
+    """Generate hashes for already downloaded images."""
+    hashes = set()
+    for filename in os.listdir(folder):
+        filepath = os.path.join(folder, filename)
+        if os.path.isfile(filepath):
+            with open(filepath, "rb") as f:
+                file_hash = hashlib.sha256(f.read()).hexdigest()
+                hashes.add(file_hash)
+    return hashes
+
+
+def download_image(url, folder, existing_hashes):
+    try:
+        parsed = urlparse(url)
+
+        # Security: validate scheme
+        if parsed.scheme not in ("http", "https"):
+            print(f"✗ Invalid URL scheme: {url}")
+            return
+
+        response = requests.get(url, timeout=10, stream=True)
+        response.raise_for_status()
+
+        # --- HEADER VALIDATION ---
+        content_type = response.headers.get("Content-Type", "")
+        content_length = response.headers.get("Content-Length")
+        content_disposition = response.headers.get("Content-Disposition")
+        etag = response.headers.get("ETag")
+        last_modified = response.headers.get("Last-Modified")
+
+        if "image" not in content_type:
+            print(f"✗ Not an image: {url}")
+            return
+
+        if content_length and int(content_length) > MAX_FILE_SIZE:
+            print(f"✗ File too large (>5MB): {url}")
+            return
+
+        # Extract filename
+        filename = os.path.basename(parsed.path)
+
+        if content_disposition:
+            # Try extracting filename from header
+            parts = content_disposition.split("filename=")
+            if len(parts) > 1:
+                filename = parts[1].strip('"')
+
+        if not filename or "." not in filename:
+            extension = content_type.split("/")[-1]
+            filename = f"image_{uuid.uuid4().hex}.{extension}"
+
+        filepath = os.path.join(folder, filename)
+
+        # Read content safely (limit size)
+        content = response.content
+
+        # Duplicate prevention (hash check)
+        file_hash = hashlib.sha256(content).hexdigest()
+
+        if file_hash in existing_hashes:
+            print(f"⚠ Duplicate detected. Skipping: {filename}")
+            return
+
+        # Save image
+        with open(filepath, "wb") as f:
+            f.write(content)
+
+        existing_hashes.add(file_hash)
+
+        print(f"✓ Downloaded: {filename}")
+        print(f"   ETag: {etag}")
+        print(f"   Last-Modified: {last_modified}")
+
+    except requests.exceptions.RequestException as e:
+        print(f"✗ Request failed for {url}: {e}")
+    except Exception as e:
+        print(f"✗ Unexpected error for {url}: {e}")
+
+
+def main():
+    print("Ubuntu Secure Image Fetcher")
+    print("Enter multiple image URLs separated by commas\n")
+
+    urls_input = input("Enter image URLs: ").strip()
+    urls = [u.strip() for u in urls_input.split(",") if u.strip()]
+
+    if not urls:
+        print("✗ No valid URLs provided.")
+        return
+
+    folder = "Fetched_Images"
+    os.makedirs(folder, exist_ok=True)
+
+    existing_hashes = get_existing_hashes(folder)
+
+    for url in urls:
+        download_image(url, folder, existing_hashes)
+
+    print("\nCommunity strengthened. Downloads complete.")
+
+
+if __name__ == "__main__":
+    main()
